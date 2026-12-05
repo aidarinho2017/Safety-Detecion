@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from core import GestureTimer, is_open_palm
+from signal_for_help import HandObservation, SignalForHelpDetector
 
 
 ROOT = Path(__file__).parent
@@ -97,6 +98,8 @@ class SilentSOS:
         self.warming = threading.Event()
         self.warming.set()
         self.timer = GestureTimer()
+        self.signal_detector = SignalForHelpDetector()
+        self.signal_stage = "waiting"
         self.frames: deque[tuple[float, bytes]] = deque()
         self.latest_frame: bytes | None = None
         self.camera_status = "STARTING"
@@ -187,6 +190,8 @@ class SilentSOS:
                     with self.lock:
                         self.camera_status = "OFFLINE"
                         self.timer.reset()
+                        self.signal_detector.reset()
+                        self.signal_stage = "waiting"
                         self.gesture_progress = 0.0
                     capture.release()
                     time.sleep(2)
@@ -200,6 +205,9 @@ class SilentSOS:
                 capture.release()
                 capture = None
                 self._camera_interrupted()
+                detected_hands = []
+                open_palm = False
+                last_detection = 0.0
                 continue
 
             encoded_ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 82])
@@ -207,11 +215,21 @@ class SilentSOS:
                 continue
             jpeg = encoded.tobytes()
 
-            if now - last_detection >= 0.1:
+            fresh_detection = now - last_detection >= 0.1
+            observations = []
+            if fresh_detection:
                 small = cv2.resize(frame, (640, 360))
                 result = hands.process(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
                 detected_hands = result.multi_hand_landmarks or []
                 open_palm = any(is_open_palm(hand.landmark) for hand in detected_hands)
+                handedness = result.multi_handedness or []
+                for index, hand in enumerate(detected_hands):
+                    label = None
+                    if index < len(handedness) and handedness[index].classification:
+                        best = handedness[index].classification[0]
+                        if best.score >= 0.8:
+                            label = best.label
+                    observations.append(HandObservation(hand.landmark, label))
                 last_detection = now
 
             display_frame = frame.copy()
@@ -230,13 +248,8 @@ class SilentSOS:
                 while self.frames and now - self.frames[0][0] > 15:
                     self.frames.popleft()
 
-                self._update_release(open_palm, now)
-                if self.active is None and not self.needs_release:
-                    self.gesture_progress, triggered = self.timer.update(open_palm, now)
-                    if triggered:
-                        self._begin_incident(now)
-                else:
-                    self.gesture_progress = 0.0
+                if fresh_detection:
+                    self._process_gestures(open_palm, observations, now)
 
                 if self.active is not None and now > self.active["triggered_mono"]:
                     self.active["frames"].append((now, jpeg))
@@ -246,6 +259,20 @@ class SilentSOS:
         if capture is not None:
             capture.release()
         hands.close()
+
+    def _process_gestures(self, open_palm: bool, observations: list[HandObservation], now: float) -> None:
+        """Run both detectors on fresh observations; share one alert pipeline."""
+        self._update_release(open_palm, now)
+        if self.active is not None or self.needs_release:
+            self.gesture_progress = 0.0
+            self.signal_stage = "waiting"
+            return
+        self.signal_stage, dynamic_trigger = self.signal_detector.update(observations, now)
+        self.gesture_progress, static_trigger = self.timer.update(open_palm, now)
+        if dynamic_trigger:
+            self._begin_incident(now, "signal_for_help")
+        elif static_trigger:
+            self._begin_incident(now, "open_palm")
 
     def _update_release(self, open_palm: bool, now: float) -> None:
         if not self.needs_release:
@@ -258,11 +285,14 @@ class SilentSOS:
             self.needs_release = False
             self.release_started = None
             self.timer.reset()
+            self.signal_detector.reset()
+            self.signal_stage = "waiting"
 
-    def _begin_incident(self, now: float) -> None:
+    def _begin_incident(self, now: float, trigger_type: str = "open_palm") -> None:
         incident_id = uuid.uuid4().hex[:10]
         incident = {
             "id": incident_id,
+            "trigger_type": trigger_type,
             "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "status": "RECORDING",
             "report": None,
@@ -275,6 +305,7 @@ class SilentSOS:
         self.incidents.insert(0, incident)
         self.active = {
             "id": incident_id,
+            "trigger_type": trigger_type,
             "triggered_mono": now,
             "post_until": now + 15,
             "frames": list(self.frames),
@@ -283,6 +314,9 @@ class SilentSOS:
         self.needs_release = True
         self.release_started = None
         self.timer.reset()
+        self.signal_detector.reset()
+        self.signal_stage = "waiting"
+        self.gesture_progress = 0.0
 
     def _finish_active(self) -> None:
         if self.active is None:
@@ -300,6 +334,8 @@ class SilentSOS:
             self.camera_status = "OFFLINE"
             self.latest_frame = None
             self.timer.reset()
+            self.signal_detector.reset()
+            self.signal_stage = "waiting"
             self.gesture_progress = 0.0
             if self.active is not None:
                 self._incident(self.active["id"])["incomplete"] = True
@@ -421,12 +457,15 @@ Style example: "A man stands over a seated woman and blocks the doorway."""
                 "camera_status": self.camera_status,
                 "model_status": self.model_status,
                 "gesture_progress": round(self.gesture_progress, 3),
+                "signal_stage": self.signal_stage,
                 "recording": self.active is not None,
+                "recording_trigger": self.active["trigger_type"] if self.active else None,
                 "incidents": [
                     {
                         key: incident[key]
                         for key in ("id", "created_at", "status", "report", "dispatched_at", "dispatch_choice", "incomplete", "error")
-                    } | {"clip_ready": incident["clip_path"] is not None}
+                    } | {"clip_ready": incident["clip_path"] is not None,
+                         "trigger_type": incident.get("trigger_type", "open_palm")}
                     for incident in self.incidents
                 ],
             }
@@ -463,7 +502,7 @@ Style example: "A man stands over a seated woman and blocks the doorway."""
                 raise HTTPException(409, "An incident is already active")
             if not self.frames:
                 raise HTTPException(409, "No camera footage is available")
-            self._begin_incident(time.monotonic())
+            self._begin_incident(time.monotonic(), "debug")
             return {"id": self.active["id"], "status": "RECORDING"}
 
 

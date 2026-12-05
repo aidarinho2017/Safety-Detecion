@@ -79,7 +79,9 @@ function updateIncident(incident) {
     card = template.content.firstElementChild.cloneNode(true);
     rendered.set(incident.id, card);
   }
-  card.querySelector('.incident-title').textContent = 'DISTRESS SIGNAL CONFIRMED';
+  card.querySelector('.incident-title').textContent = incident.trigger_type === 'signal_for_help'
+    ? 'SIGNAL FOR HELP CONFIRMED'
+    : incident.trigger_type === 'debug' ? 'DEMO SIGNAL CONFIRMED' : 'DISTRESS SIGNAL CONFIRMED';
   card.querySelector('.incident-time').textContent = new Date(incident.created_at).toLocaleTimeString();
   const video = card.querySelector('video');
   if (incident.clip_ready && !video.src) video.src = `/api/incidents/${incident.id}/clip`;
@@ -144,10 +146,13 @@ async function refresh() {
     document.querySelector('#progress').style.width = `${percent}%`;
     document.querySelector('#seconds').textContent = `${(state.gesture_progress * 6).toFixed(1)} / 6.0 SEC`;
     document.querySelector('#gestureText').textContent = state.recording
-      ? 'Emergency footage recording'
+      ? (state.recording_trigger === 'signal_for_help' ? 'Signal for Help · evidence recording' : 'Emergency footage recording')
+      : state.signal_stage === 'thumb_tucked' ? 'Signal for Help · close fingers over thumb'
+      : state.signal_stage === 'open_palm' ? 'Hold palm steady or tuck thumb for Signal for Help'
       : state.gesture_progress > 0 ? 'Hold open palm steady' : 'Waiting for signal';
     document.querySelector('#alert').classList.toggle('visible', state.recording);
-    if (state.recording && !wasRecording) playRecordingAlert();
+    // Keep the dynamic help signal discreet: visual alert, no local siren.
+    if (state.recording && !wasRecording && state.recording_trigger !== 'signal_for_help') playRecordingAlert();
     wasRecording = state.recording;
     document.querySelector('#incidentCount').textContent = state.incidents.length;
     document.querySelector('#empty').hidden = state.incidents.length > 0;

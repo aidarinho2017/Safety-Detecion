@@ -26,7 +26,7 @@ class GestureTimer:
             return 0.0, False
 
         progress = min(1.0, (now - self.started_at) / self.hold_seconds) if self.started_at is not None else 0.0
-        if progress >= 1.0:
+        if open_palm and progress >= 1.0:
             self.triggered = True
             return 1.0, True
         return progress, False
