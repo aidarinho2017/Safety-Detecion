@@ -1,0 +1,6 @@
+.venv/
+.local/
+.ollama/
+__pycache__/
+incidents/*.mp4
+*.pyc

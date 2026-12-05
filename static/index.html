@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SilentSOS</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header>
+    <div><span class="mark"></span><strong>SilentSOS</strong></div>
+    <div class="legal">LOCAL SYSTEM · NO REAL EMERGENCY CALLS</div>
+  </header>
+
+  <main>
+    <section class="monitor">
+      <div class="feed-shell">
+        <img src="/video-feed" alt="Live safety camera feed">
+        <div id="cameraOffline" class="camera-offline">CAMERA OFFLINE</div>
+        <div class="feed-label"><span class="live-dot"></span> CAM 01 · LIVE</div>
+        <div id="alert" class="alert">EMERGENCY SIGNAL CONFIRMED</div>
+      </div>
+
+      <div class="gesture-panel">
+        <div>
+          <div class="eyebrow">OPEN PALM DETECTION</div>
+          <div id="gestureText" class="gesture-text">Waiting for signal</div>
+        </div>
+        <div class="progress-track"><div id="progress" class="progress"></div></div>
+        <div id="seconds" class="seconds">0.0 / 6.0 SEC</div>
+      </div>
+    </section>
+
+    <aside>
+      <div class="status-grid">
+        <div class="status-card"><span>CAMERA</span><strong id="cameraStatus">STARTING</strong></div>
+        <div class="status-card"><span>LOCAL AI</span><strong id="modelStatus">CHECKING</strong></div>
+      </div>
+      <div class="section-title"><span>INCIDENTS</span><span id="incidentCount">0</span></div>
+      <div id="empty" class="empty">No incidents detected.<br>System is monitoring locally.</div>
+      <div id="incidents" class="incidents"></div>
+    </aside>
+  </main>
+
+  <template id="incidentTemplate">
+    <article class="incident">
+      <div class="incident-head">
+        <div><span class="incident-dot"></span><strong class="incident-title"></strong></div>
+        <span class="incident-time"></span>
+      </div>
+      <video controls preload="metadata"></video>
+      <div class="report"></div>
+      <div class="dispatch-controls">
+        <button class="dispatch-toggle" type="button">DISPATCH</button>
+        <div class="dispatch-options" hidden>
+          <button type="button" data-choice="police">POLICE</button>
+          <button type="button" data-choice="medical">MEDICAL</button>
+          <button type="button" data-choice="fire">FIRE SERVICE</button>
+          <button type="button" data-choice="other">OTHER</button>
+          <button type="button" data-choice="ignore">IGNORE INCIDENT</button>
+        </div>
+      </div>
+      <div class="dispatch-note"></div>
+    </article>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
